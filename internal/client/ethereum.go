@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"indexer-go/internal/config"
+	"indexer-go/internal/errors"
 )
 
 // RPCRequest represents a JSON-RPC request
@@ -87,8 +88,7 @@ func NewEthereumClient(chainConfig *config.ChainConfig) *EthereumClient {
 	}
 }
 
-// GetLatestBlockNumber implements BlockchainClient interface
-// Notice: func (e *EthereumClient) - this is a METHOD on EthereumClient
+// GetLatestBlockNumber implements BlockchainClient interface with professional error handling
 func (e *EthereumClient) GetLatestBlockNumber(ctx context.Context) (string, error) {
 	request := RPCRequest{
 		JsonRPC: "2.0",
@@ -99,19 +99,45 @@ func (e *EthereumClient) GetLatestBlockNumber(ctx context.Context) (string, erro
 
 	response, err := e.makeRPCCall(ctx, request)
 	if err != nil {
-		return "", fmt.Errorf("failed to get latest block number: %w", err)
+		// Wrap the error with blockchain-specific context
+		return "", errors.Wrap(err, errors.ErrCodeRPCError,
+			fmt.Sprintf("failed to get latest block number from %s", e.config.Name))
 	}
 
 	if response.Error != nil {
-		return "", response.Error
+		return "", errors.NewBlockchainError(
+			errors.ErrCodeRPCError,
+			fmt.Sprintf("RPC error getting latest block: %s", response.Error.Message),
+			e.config.Name,
+			"", // No specific block number
+			response.Error,
+		)
 	}
 
-	// Type assertion with error checking
-	if blockNumber, ok := response.Result.(string); ok {
-		return blockNumber, nil
+	// Type assertion with proper error handling
+	blockNumber, ok := response.Result.(string)
+	if !ok {
+		return "", errors.NewBlockchainError(
+			errors.ErrCodeParseError,
+			fmt.Sprintf("unexpected response type for block number: %T", response.Result),
+			e.config.Name,
+			"",
+			nil,
+		)
 	}
 
-	return "", fmt.Errorf("unexpected response type: %T", response.Result)
+	// Validate the block number format
+	if blockNumber == "" || blockNumber == "0x" {
+		return "", errors.NewBlockchainError(
+			errors.ErrCodeInvalidBlockNumber,
+			"received empty or invalid block number",
+			e.config.Name,
+			blockNumber,
+			nil,
+		)
+	}
+
+	return blockNumber, nil
 }
 
 // GetBlockByNumber implements BlockchainClient interface
@@ -227,76 +253,154 @@ func (e *EthereumClient) GetConfig() *config.ChainConfig {
 	return e.config
 }
 
-// makeRPCCall is a private method that handles the actual HTTP request
-// Notice the lowercase method name - this makes it private (only accessible within this package)
+// makeRPCCall handles HTTP requests with professional error handling and retry logic
 func (e *EthereumClient) makeRPCCall(ctx context.Context, request RPCRequest) (*RPCResponse, error) {
 	// Convert request to JSON
 	requestBody, err := json.Marshal(request)
 	if err != nil {
-		return nil, fmt.Errorf("failed to marshal request: %w", err)
+		return nil, errors.NewInternalError("failed to marshal RPC request", err)
 	}
 
-	// Create HTTP request with context (for cancellation)
+	// Create HTTP request with context
 	httpReq, err := http.NewRequestWithContext(ctx, "POST", e.config.RPCURL, bytes.NewBuffer(requestBody))
 	if err != nil {
-		return nil, fmt.Errorf("failed to create HTTP request: %w", err)
+		return nil, errors.NewNetworkError(
+			errors.ErrCodeConnectionFailed,
+			"failed to create HTTP request",
+			e.config.RPCURL,
+			0,
+			err,
+		)
 	}
 
 	// Set headers
 	httpReq.Header.Set("Content-Type", "application/json")
+	httpReq.Header.Set("User-Agent", "indexer-go/1.0")
 
-	// Make the request with retry logic
-	var response *RPCResponse
+	// Retry logic with exponential backoff
 	var lastErr error
-
-	for attempt := 0; attempt < e.config.MaxRetries; attempt++ {
-		if attempt > 0 {
-			// Wait before retry
-			select {
-			case <-ctx.Done():
-				return nil, ctx.Err()
-			case <-time.After(time.Duration(attempt) * time.Second):
-			}
+	for attempt := 1; attempt <= e.config.MaxRetries; attempt++ {
+		// Check context cancellation before each attempt
+		select {
+		case <-ctx.Done():
+			return nil, errors.NewNetworkError(
+				errors.ErrCodeNetworkTimeout,
+				"request cancelled",
+				e.config.RPCURL,
+				0,
+				ctx.Err(),
+			)
+		default:
 		}
 
-		response, lastErr = e.doHTTPRequest(httpReq)
-		if lastErr == nil {
+		response, err := e.doHTTPRequest(httpReq)
+		if err == nil {
 			return response, nil
 		}
 
-		// Log retry attempt (in real code, you'd use a proper logger)
-		fmt.Printf("RPC call failed (attempt %d/%d): %v\n", attempt+1, e.config.MaxRetries, lastErr)
+		lastErr = err
+
+		// Check if error is retryable
+		if indexerErr, ok := err.(*errors.IndexerError); ok {
+			if !indexerErr.IsRetryable() {
+				// Non-retryable error, don't continue
+				return nil, indexerErr
+			}
+		}
+
+		// Wait before retry with exponential backoff
+		if attempt < e.config.MaxRetries {
+			backoff := time.Duration(attempt) * time.Second
+			fmt.Printf("RPC call failed (attempt %d/%d), retrying in %v: %v\n",
+				attempt, e.config.MaxRetries, backoff, err)
+
+			select {
+			case <-ctx.Done():
+				return nil, errors.NewNetworkError(
+					errors.ErrCodeNetworkTimeout,
+					"request cancelled during retry",
+					e.config.RPCURL,
+					0,
+					ctx.Err(),
+				)
+			case <-time.After(backoff):
+			}
+		}
 	}
 
-	return nil, fmt.Errorf("RPC call failed after %d attempts: %w", e.config.MaxRetries, lastErr)
+	// All retries exhausted
+	return nil, errors.Wrap(lastErr, errors.ErrCodeRPCError,
+		fmt.Sprintf("RPC call failed after %d attempts to %s", e.config.MaxRetries, e.config.Name))
 }
 
-// doHTTPRequest performs a single HTTP request
+// doHTTPRequest performs a single HTTP request with detailed error handling
 func (e *EthereumClient) doHTTPRequest(req *http.Request) (*RPCResponse, error) {
 	resp, err := e.httpClient.Do(req)
 	if err != nil {
-		return nil, fmt.Errorf("HTTP request failed: %w", err)
+		// Categorize network errors
+		return nil, errors.NewNetworkError(
+			errors.ErrCodeConnectionFailed,
+			"HTTP request failed",
+			req.URL.String(),
+			0,
+			err,
+		)
 	}
 	defer resp.Body.Close()
 
 	// Read response body
 	body, err := io.ReadAll(resp.Body)
 	if err != nil {
-		return nil, fmt.Errorf("failed to read response body: %w", err)
+		return nil, errors.NewNetworkError(
+			errors.ErrCodeConnectionFailed,
+			"failed to read response body",
+			req.URL.String(),
+			resp.StatusCode,
+			err,
+		)
 	}
 
-	// Check HTTP status
+	// Handle HTTP error status codes
 	if resp.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("HTTP error: %d %s, body: %s", resp.StatusCode, resp.Status, string(body))
+		errorCode := e.categorizeHTTPError(resp.StatusCode)
+		return nil, errors.NewNetworkError(
+			errorCode,
+			fmt.Sprintf("HTTP error: %s", resp.Status),
+			req.URL.String(),
+			resp.StatusCode,
+			fmt.Errorf("response body: %s", string(body)),
+		)
 	}
 
 	// Parse JSON response
 	var rpcResponse RPCResponse
 	if err := json.Unmarshal(body, &rpcResponse); err != nil {
-		return nil, fmt.Errorf("failed to unmarshal response: %w", err)
+		return nil, errors.NewBlockchainError(
+			errors.ErrCodeParseError,
+			"failed to parse RPC response JSON",
+			e.config.Name,
+			"",
+			fmt.Errorf("invalid JSON: %s", string(body)),
+		)
 	}
 
 	return &rpcResponse, nil
+}
+
+// categorizeHTTPError maps HTTP status codes to appropriate error codes
+func (e *EthereumClient) categorizeHTTPError(statusCode int) errors.ErrorCode {
+	switch {
+	case statusCode == 429:
+		return errors.ErrCodeRateLimited
+	case statusCode >= 500:
+		return errors.ErrCodeRPCError // Server errors are retryable
+	case statusCode == 408:
+		return errors.ErrCodeNetworkTimeout
+	case statusCode >= 400:
+		return errors.ErrCodeRPCError // Client errors are usually not retryable
+	default:
+		return errors.ErrCodeRPCError
+	}
 }
 
 // getNextRequestID generates a unique request ID
