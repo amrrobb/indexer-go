@@ -40,17 +40,18 @@ func main() {
 	// STEP 2: Demo channels concepts
 	concurrentFetcher.DemoChannelsBasics()
 
-	// STEP 3: Real blockchain fetching comparison
-	fmt.Println("\n" + strings.Repeat("=", 60))
-	fmt.Println("REAL BLOCKCHAIN PERFORMANCE TEST - CHANNELS vs SEQUENTIAL")
-	fmt.Println(strings.Repeat("=", 60))
+	// STEP 3: Complete performance comparison
+	fmt.Println("\n" + strings.Repeat("=", 80))
+	fmt.Println("COMPLETE PERFORMANCE TEST - SEQUENTIAL vs BASIC CONCURRENT vs ADVANCED POOL")
+	fmt.Println(strings.Repeat("=", 80))
 
 	// Test with a small range of blocks
 	fromBlock := uint64(19500000) // Recent Ethereum block
 	toBlock := fromBlock + 4      // 5 blocks total
 
-	// Sequential fetching
-	fmt.Println("\n📊 ROUND 1: Sequential Fetching")
+	// ROUND 1: Sequential fetching
+	fmt.Println("\n📊 ROUND 1: Sequential Fetching (Baseline)")
+	fmt.Println(strings.Repeat("-", 50))
 	sequentialBlocks, err := concurrentFetcher.FetchBlocksSequential(ctx, fromBlock, toBlock)
 	if err != nil {
 		fmt.Printf("Sequential fetch error: %v\n", err)
@@ -58,8 +59,9 @@ func main() {
 		fmt.Printf("Sequential result: %d blocks fetched\n", len(sequentialBlocks))
 	}
 
-	// Concurrent fetching with channels
-	fmt.Println("\n📊 ROUND 2: Concurrent Fetching with Channels")
+	// ROUND 2: Basic concurrent fetching with channels
+	fmt.Println("\n📊 ROUND 2: Basic Concurrent Fetching with Channels")
+	fmt.Println(strings.Repeat("-", 50))
 	concurrentBlocks, err := concurrentFetcher.FetchBlocksConcurrentWithChannels(ctx, fromBlock, toBlock)
 	if err != nil {
 		fmt.Printf("Concurrent fetch error: %v\n", err)
@@ -67,9 +69,31 @@ func main() {
 		fmt.Printf("Concurrent result: %d blocks fetched\n", len(concurrentBlocks))
 	}
 
-	fmt.Println("\n" + strings.Repeat("-", 40))
-	fmt.Println("🎯 PERFORMANCE COMPARISON COMPLETE!")
-	fmt.Println("Notice how channels coordinate the work between workers!")
+	// ROUND 3: Production-ready advanced pool
+	fmt.Println("\n📊 ROUND 3: Production-Ready Advanced Worker Pool")
+	fmt.Println(strings.Repeat("-", 50))
+	advancedBlocks, err := concurrentFetcher.FetchBlocksWithAdvancedPool(ctx, fromBlock, toBlock)
+	if err != nil {
+		fmt.Printf("Advanced pool fetch error: %v\n", err)
+	} else {
+		fmt.Printf("Advanced pool result: %d blocks fetched\n", len(advancedBlocks))
+	}
+
+	// PERFORMANCE SUMMARY
+	fmt.Println("\n" + strings.Repeat("=", 60))
+	fmt.Println("🎯 PHASE 3 COMPLETE - CONCURRENCY MASTERED!")
+	fmt.Println(strings.Repeat("=", 60))
+	fmt.Println("\n🏆 What you've learned:")
+	fmt.Println("  ✅ Goroutines - lightweight concurrency primitives")
+	fmt.Println("  ✅ Channels - safe communication between goroutines")
+	fmt.Println("  ✅ Worker Pools - scalable concurrent processing")
+	fmt.Println("  ✅ Rate Limiting - preventing API overwhelming")
+	fmt.Println("  ✅ Context Cancellation - graceful shutdown")
+	fmt.Println("  ✅ Circuit Breakers - failure protection")
+	fmt.Println("  ✅ Retry Logic - resilient error handling")
+	fmt.Println("  ✅ Performance Monitoring - production metrics")
+
+	fmt.Println("\n🚀 Ready for Phase 4: Database Integration & USDT Parsing!")
 }
 
 /*
