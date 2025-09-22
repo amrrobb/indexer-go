@@ -7,6 +7,8 @@ import (
 	"os"
 	"strconv"
 	"time"
+
+	"github.com/joho/godotenv"
 )
 
 // ChainConfig represents configuration for a specific blockchain
@@ -54,6 +56,8 @@ func NewConfig() *Config {
 // LoadFromEnv populates configuration from environment variables
 // This demonstrates Go's explicit approach to configuration
 func (c *Config) LoadFromEnv() error {
+	// Load .env file if it exists (ignore errors - .env is optional)
+	_ = godotenv.Load()
 	// Load basic server config
 	if port := os.Getenv("PORT"); port != "" {
 		// strconv.Atoi converts string to int

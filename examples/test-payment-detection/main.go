@@ -7,9 +7,9 @@ import (
 	"fmt"
 	"log"
 	"math/big"
-	"os"
 	"time"
 
+	"indexer-go/internal/config"
 	"indexer-go/internal/crypto"
 	"indexer-go/internal/database"
 	"indexer-go/internal/evm"
@@ -22,16 +22,21 @@ func main() {
 	fmt.Println("🎯 Complete Payment Detection System Demo")
 	fmt.Println("=========================================")
 
-	// Get database URL from environment
-	databaseURL := os.Getenv("DATABASE_URL")
-	if databaseURL == "" {
-		databaseURL = "postgresql://indexer:indexer123@localhost:5532/usdt_indexer?sslmode=disable"
-		fmt.Println("💡 Using default database URL")
+	// Load configuration from environment
+	cfg := config.NewConfig()
+	if err := cfg.LoadFromEnv(); err != nil {
+		log.Fatalf("Failed to load config: %v", err)
 	}
+
+	if cfg.DatabaseURL == "" {
+		log.Fatal("DATABASE_URL environment variable is required")
+	}
+
+	fmt.Println("✅ Configuration loaded from environment")
 
 	// Create database client
 	fmt.Println("🔌 Connecting to database...")
-	dbClient, err := database.NewClient(databaseURL)
+	dbClient, err := database.NewClient(cfg.DatabaseURL)
 	if err != nil {
 		log.Fatalf("Failed to connect to database: %v", err)
 	}
